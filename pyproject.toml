@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 maintainers = [{ name = "ifdd.de contributors", email = "maintainers@ifdd.de" }]
 
 dependencies = [
-    "fastapi[all]>=0.162.0,<0.163.0",
+    "fastapi[all]>=0.162.0,<0.166.0",
     "uvicorn[standard]~=0.54.0",
     "slowapi~=0.1.10",
     "SQLAlchemy~=2.1.6",
