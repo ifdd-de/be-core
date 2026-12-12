@@ -48,8 +48,8 @@ async def _db_reached():
     yield  # pragma: no cover
 
 
-@pytest.fixture
-def secured(monkeypatch):
+def _client(monkeypatch, extra_routers=None, **overrides):
+    """A test client with auth on; ``overrides`` change settings (e.g. role names)."""
     from ifdd.be.core import create_app
     from ifdd.be.core.auth import oidc
     from ifdd.be.core.config import CoreSettings, reset_settings
@@ -67,10 +67,18 @@ def secured(monkeypatch):
         IFDD_OIDC_REFRESH_URL="https://id.example.org/token",
         IFDD_OIDC_JWKS_AUDIENCE=AUDIENCE,
         IFDD_OIDC_ISSUER=ISSUER,
+        **overrides,
     )
-    app = create_app(settings)
+    app = create_app(settings, extra_routers=extra_routers)
     app.dependency_overrides[db_session.get_db] = _db_reached
-    with TestClient(app) as client:
+    return TestClient(app)
+
+
+@pytest.fixture
+def secured(monkeypatch):
+    from ifdd.be.core.config import reset_settings
+
+    with _client(monkeypatch) as client:
         yield client
     reset_settings()
 
@@ -190,3 +198,73 @@ def test_whoami_splits_roles_and_context_patterns(secured):
 def test_whoami_rejects_an_id_token(secured):
     r = secured.get("/whoami", headers=bearer(token(["ifdd_public"], typ="ID")))
     assert r.status_code == 401
+
+
+# --- regressions ------------------------------------------------------------------
+
+def test_role_names_come_from_the_settings(monkeypatch):
+    """Renamed roles (as the be template sets them) are checked by their names.
+
+    An installation whose Keycloak created other names than be checks answered
+    403 to every user; this pins that be reads IFDD_ROLE_* and nothing fixed.
+    """
+    from ifdd.be.core.config import reset_settings
+
+    renamed = {"IFDD_ROLE_PUBLIC": "example_public", "IFDD_ROLE_NODES_READ": "example_ro",
+               "IFDD_ROLE_NODES_WRITE": "example_rw"}
+    with _client(monkeypatch, **renamed) as client:
+        assert client.get("/prot_version", headers=bearer(token(["example_public"]))).status_code == 200
+        assert client.get("/prot_version", headers=bearer(token(["ifdd_public"]))).status_code == 403
+        writer = client.put("/products/p1", json=NODE,
+                            headers=bearer(token(["example_ro", "example_rw"])))
+        assert writer.status_code == 418, writer.text
+        default = client.put("/products/p1", json=NODE,
+                             headers=bearer(token(["ifdd_nodes_ro", "ifdd_nodes_rw"])))
+        assert default.status_code == 403, default.text
+    reset_settings()
+
+
+def test_an_expired_token_is_rejected(secured):
+    now = int(time.time())
+    claims = {"iss": ISSUER, "aud": AUDIENCE, "typ": "Bearer", "iat": now - 600, "exp": now - 300,
+              "resource_access": {AUDIENCE: {"roles": ["ifdd_public"]}}}
+    r = secured.get("/prot_version", headers=bearer(jwt.encode(claims, KEY, algorithm="RS256")))
+    assert r.status_code == 401 and r.json()["detail"] == "Token has expired"
+
+
+def test_a_checked_token_is_answered_from_the_cache(secured, monkeypatch):
+    """The accepted risk of the cache: a known token is not checked again (B.4)."""
+    from ifdd.be.core.auth import oidc
+
+    t = token(["ifdd_public"])
+    assert secured.get("/prot_version", headers=bearer(t)).status_code == 200
+
+    def no_jwks(*args, **kwargs):
+        raise AssertionError("the JWKS was asked again")
+
+    monkeypatch.setattr(_FakeJWKClient, "get_signing_key_from_jwt", no_jwks)
+    assert secured.get("/prot_version", headers=bearer(t)).status_code == 200
+    assert t in oidc._get_token_cache()
+
+
+def test_require_roles_for_routers_of_an_instance(monkeypatch):
+    """require_roles guards extra routers: every named role, else 403."""
+    from fastapi import APIRouter, Depends
+
+    from ifdd.be.core.auth.oidc import require_roles
+    from ifdd.be.core.config import reset_settings
+
+    router = APIRouter()
+
+    @router.get("/extra")
+    async def extra(claims: dict = Depends(require_roles(["ifdd_nodes_ro", "ifdd_nodes_rw"]))):
+        return {"user": claims["preferred_username"]}
+
+    with _client(monkeypatch, extra_routers=[router]) as client:
+        assert client.get("/extra").status_code == 401
+        partial = client.get("/extra", headers=bearer(token(["ifdd_nodes_ro"])))
+        assert partial.status_code == 403
+        assert partial.json()["detail"] == "Insufficient permissions. Role ifdd_nodes_rw required."
+        full = client.get("/extra", headers=bearer(token(["ifdd_nodes_ro", "ifdd_nodes_rw"])))
+        assert full.status_code == 200 and full.json() == {"user": "tester"}
+    reset_settings()

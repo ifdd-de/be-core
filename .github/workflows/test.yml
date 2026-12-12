@@ -53,7 +53,8 @@ jobs:
         env:
           # tests/db drop and create the nodes table of this database
           IFDD_TEST_DB_URL: postgresql+psycopg://ifdd:ifdd@localhost:5432/ifdd_test
-        run: pytest -q
+        # coverage settings and the lower bound: [tool.coverage] in pyproject.toml
+        run: pytest -q --cov
 
   docs:
     name: Documentation (docs/en, docs/de)
