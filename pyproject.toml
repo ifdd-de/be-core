@@ -14,7 +14,7 @@ maintainers = [{ name = "ifdd.de contributors", email = "maintainers@ifdd.de" }]
 
 dependencies = [
     "fastapi[all]>=0.167.0,<0.168.0",
-    "uvicorn[standard]~=0.54.0",
+    "uvicorn[standard]>=0.54,<0.57",
     "slowapi~=0.1.10",
     "SQLAlchemy~=2.1.6",
     "greenlet~=3.5.6",
