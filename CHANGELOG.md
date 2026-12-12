@@ -2,6 +2,20 @@
 
 The version scheme follows the other IFDD repositories: `YY.MM.N`.
 
+## [26.12.11] - 2026-12-11
+
+- Version aligned across all ifdd-de repositories (26.12.11).
+- FastAPI `>=0.167.0,<0.168.0` (before `<0.163.0`). In between, 0.163.2
+  changed how query, header and form parameters are read; the full test suite
+  passes with 0.167.0 (230 tests, PostgreSQL 16, Python 3.13).
+- CI measures the coverage with the database tests, lower bound 93 %
+  (`[tool.coverage]` in `pyproject.toml`). SQLAlchemy runs the database code in
+  greenlets; `concurrency = ["greenlet", "thread"]` makes coverage see it
+  (without it, `writes.py` showed 72 % instead of 98 %).
+- New tests: role names come from `IFDD_ROLE_*` (a renamed signed-in or write
+  role is checked by its name, the default name is refused), an expired token,
+  the token cache, `require_roles` for routers of an instance.
+
 ## [26.11.11] - 2026-11-24
 
 - Version aligned across all ifdd-de repositories (26.11.11); no change of

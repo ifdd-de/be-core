@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ifdd-be-core"
-version = "26.11.11"
+version = "26.12.11"
 description = "Shared runtime for IFDD JSON-LD micro services"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 maintainers = [{ name = "ifdd.de contributors", email = "maintainers@ifdd.de" }]
 
 dependencies = [
-    "fastapi[all]>=0.162.0,<0.163.0",
+    "fastapi[all]>=0.167.0,<0.168.0",
     "uvicorn[standard]~=0.54.0",
     "slowapi~=0.1.10",
     "SQLAlchemy~=2.1.6",
@@ -62,3 +62,15 @@ namespaces = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+
+# SQLAlchemy runs the database code of the async session in greenlets; without
+# greenlet in concurrency, coverage misses every line run there (writes,
+# repository). The CI measures with the database tests (IFDD_TEST_DB_URL).
+[tool.coverage.run]
+source = ["ifdd.be.core"]
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+fail_under = 93
+skip_covered = true
+show_missing = true
