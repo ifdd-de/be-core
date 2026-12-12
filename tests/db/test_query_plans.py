@@ -10,6 +10,8 @@ plan PostgreSQL chooses with its default settings.
 Planner decisions depend on the PostgreSQL version and the statistics; these
 tests document what PostgreSQL 18 chooses for this data and guard against
 queries that no longer match an index (expression or partial condition).
+ANALYZE reads every row (STATISTICS_TARGET), so the statistics, and with them
+the plans, are the same in every run.
 """
 
 from datetime import datetime, timezone
@@ -32,6 +34,11 @@ LOCATION = "https://schema.test/v1/location.jsonld"
 DOMAIN = "breaker.grid.example.ifdd.de"
 ACCESS = Access(patterns=("grid.example.ifdd.de",))
 VOLUME = 20_000
+# ANALYZE samples 300 rows per unit of the statistics target. At the default
+# (100) that is 30,000 of the 2 * VOLUME rows, chosen at random, and the plan
+# of the full-text search differed now and then (PostgreSQL 18, 2026-12-12).
+# 200 covers every row.
+STATISTICS_TARGET = 200
 
 FILL = """
 INSERT INTO nodes (id, id_path, context, aspect, domain, sys_period, valid_period,
@@ -68,7 +75,28 @@ def volume():
                 "retired": retired,
             }
             conn.execute(FILL, {**parameters, "volume": VOLUME})
-    sql("ANALYZE nodes")
+    analyze()
+
+
+def analyze():
+    with psycopg.connect(libpq_url(), autocommit=True) as conn:
+        conn.execute(f"SET default_statistics_target = {STATISTICS_TARGET}")
+        conn.execute("ANALYZE nodes")
+
+
+def statistics() -> list[dict]:
+    return sql(
+        "SELECT tablename, attname, n_distinct, most_common_vals::text,"
+        " histogram_bounds::text, correlation FROM pg_stats"
+        " WHERE tablename = 'nodes' OR tablename LIKE 'ix\\_nodes%'"
+        " ORDER BY tablename, attname"
+    )
+
+
+def test_the_statistics_are_the_same_in_every_run(volume):
+    first = statistics()
+    analyze()
+    assert statistics() == first
 
 
 async def plan_of(query_function, schema_server) -> str:

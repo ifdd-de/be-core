@@ -2,6 +2,14 @@
 
 The version scheme follows the other IFDD repositories: `YY.MM.N`.
 
+## [Unreleased]
+
+- Tests only (no change of the package): in the query plan tests ANALYZE
+  reads every row (`default_statistics_target` 200), so the statistics and
+  the plans are the same in every run. With the default sample of 30,000 of
+  40,000 rows the full-text search once got another plan in CI (PostgreSQL
+  18); a new test checks that two ANALYZE runs give the same statistics.
+
 ## [26.12.11] - 2026-12-11
 
 - Version aligned across all ifdd-de repositories (26.12.11).
@@ -15,6 +23,8 @@ The version scheme follows the other IFDD repositories: `YY.MM.N`.
 - New tests: role names come from `IFDD_ROLE_*` (a renamed signed-in or write
   role is checked by its name, the default name is refused), an expired token,
   the token cache, `require_roles` for routers of an instance.
+- Dependencies (Dependabot): uvicorn `>=0.54,<0.57`, cachetools
+  `>=7.2.7,<8.1.0`, pytest-asyncio `>=1.4.1,<1.6.0`.
 
 ## [26.11.11] - 2026-11-24
 
