@@ -1,9 +1,26 @@
 # Changelog
 
-The version scheme follows the other IFDD repositories: `YY.MM.N`.
+The version scheme follows the other IFDD repositories: `YY.MM.XY`, X is the
+variant (0 development/demo, 1 first production variant, …), Y the attempt;
+releases before 26.11.11 followed `YY.MM.N`.
 
-## [Unreleased]
+## [26.12.12] - 2026-12-13
 
+- Version aligned across all ifdd-de repositories (26.12.12).
+- Version scheme in the texts: `YY.MM.XY` (before `YY.MM.N`).
+- Dependencies: only what the package imports itself is declared.
+  - Authlib removed. The package never imported it; the token check uses
+    PyJWT (`ifdd.be.core.auth.oidc`). Authlib was the only dependency that
+    brought in `cryptography`, which PyJWT needs for RS256; it is now
+    required as `PyJWT[crypto]`. Scanners reported, for example, the
+    duplicate advisory GHSA-6m87-8wg6-hh8w for Authlib 1.9.11, which that
+    version is not affected by.
+  - rdflib removed (never imported).
+  - requests and PyYAML removed from the direct dependencies (never
+    imported; they still come with requests-cache and uvicorn[standard]).
+  - `fastapi[all]` stays, OpenTelemetry is planned.
+  - Development: black, isort and flake8 removed (not used in CI, no
+    configuration in the repository).
 - Tests only (no change of the package): in the query plan tests ANALYZE
   reads every row (`default_statistics_target` 200), so the statistics and
   the plans are the same in every run. With the default sample of 30,000 of
