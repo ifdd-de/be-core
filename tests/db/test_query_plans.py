@@ -148,6 +148,11 @@ async def plan_of(query_function, schema_server) -> str:
             "ix_nodes_current_json",
         ),
         (
+            "filter by any field of the document",
+            lambda s: repository.list_nodes(s, NOW, ACCESS, fields=[("objName", "Node 1234")]),
+            "ix_nodes_current_json",
+        ),
+        (
             "full-text search",
             lambda s: repository.list_nodes(s, NOW, ACCESS, search="Node 12345"),
             "ix_nodes_current_json_trgm",

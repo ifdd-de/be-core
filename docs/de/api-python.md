@@ -33,6 +33,9 @@ dokumentiert, die eine Instanz erweitern oder am Kern arbeiten.
 
 .. automodule:: ifdd.be.core.contexts
    :members:
+
+.. automodule:: ifdd.be.core.telemetry
+   :members:
 ```
 
 ## Dokumente, Zeit und Speicherung
@@ -79,6 +82,9 @@ dokumentiert, die eine Instanz erweitern oder am Kern arbeiten.
    :members:
 
 .. automodule:: ifdd.be.core.routers.scopes
+   :members:
+
+.. automodule:: ifdd.be.core.routers.names
    :members:
 
 .. automodule:: ifdd.be.core.routers.graph_data

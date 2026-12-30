@@ -15,7 +15,8 @@ Each write runs the same steps:
 The functions return a :class:`Outcome`; the routers turn it into an HTTP
 answer. Invalid input raises :class:`WriteRejected` (HTTP 422), a domain
 context without a matching pattern :class:`~ifdd.be.core.contexts.ContextForbidden`
-(HTTP 403).
+(HTTP 403), an unmet condition :class:`PreconditionFailed` (HTTP 412).
+:func:`erase` is the exception to all this: it removes a document with its history.
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from .temporal import (
     Content,
     Period,
     PeriodError,
+    Version,
     plan_delete,
     plan_put,
     requested_period,
@@ -59,10 +61,25 @@ class WriteRejected(ValueError):
     """The request cannot be applied as sent (HTTP 422)."""
 
 
+class PreconditionFailed(RuntimeError):
+    """The stored document is not what the client expects (HTTP 412)."""
+
+
 async def put(
-    session: AsyncSession, document: Mapping[str, Any], aspect: str, path: str, access: Access
+    session: AsyncSession,
+    document: Mapping[str, Any],
+    aspect: str,
+    path: str,
+    access: Access,
+    *,
+    expect: Optional[Mapping[str, Any]] = None,
+    only_new: bool = False,
 ) -> Outcome:
-    """Write a whole document for the valid time it names (default: from now)."""
+    """Write a whole document for the valid time it names (default: from now).
+
+    ``expect`` holds fields with the values they must have at the start of the
+    written period; ``only_new`` refuses a document that has any current version.
+    """
     key = document_key(document, aspect, path, access)
     body, meta = _split(document)
     content = _content(body, meta)
@@ -71,6 +88,9 @@ async def put(
     now = await repository.database_now(session)
     current = await repository.current_versions(session, key.id, key.context)
     valid = _period(meta, now)
+    if only_new and current:
+        raise PreconditionFailed("the document exists already")
+    _check_expected(expect, version_at(current, valid.start), key)
 
     plan = plan_put(current, content, valid, now)
     if not plan.changes_anything:
@@ -81,12 +101,19 @@ async def put(
 
 
 async def patch(
-    session: AsyncSession, document: Mapping[str, Any], aspect: str, path: str, access: Access
+    session: AsyncSession,
+    document: Mapping[str, Any],
+    aspect: str,
+    path: str,
+    access: Access,
+    *,
+    expect: Optional[Mapping[str, Any]] = None,
 ) -> Outcome:
     """Change some fields of the version valid at the start of the named valid time.
 
     The fields sent replace those of that version (top level only); the result
     is written like a PUT for the named valid time (default: from now).
+    ``expect`` holds fields with the values they must have in that version.
     """
     key = document_key(document, aspect, path, access)
     changes, meta = _split(document)
@@ -99,6 +126,7 @@ async def patch(
     base = version_at(current, valid.start)
     if base is None:
         return Outcome.NOT_FOUND
+    _check_expected(expect, base, key)
     merged = SourceMeta(
         created=meta.created or base.content.created,
         modified=meta.modified or base.content.modified,
@@ -151,6 +179,44 @@ async def delete(
             await repository.apply_plan(session, key, plan, now=now, versioning=_versioning())
             deleted = True
     return Outcome.DELETED if deleted else Outcome.NOT_FOUND
+
+
+async def erase(session: AsyncSession, aspect: str, path: str, access: Access) -> int:
+    """Remove every version of a document in every context, history included.
+
+    For data that must not be kept, such as personal data after its retention
+    period. Nothing is erased in part: the client needs access to every domain
+    context the document has or once had. Returns the number of versions.
+    """
+    keys = await repository.stored_keys_at_path(session, path, aspect)
+    for key in keys:
+        access.require(key.domain)
+    for key in keys:
+        await repository.lock_document(session, key.id, key.context)
+    return await repository.erase_versions(session, path, aspect) if keys else 0
+
+
+def _check_expected(
+    expect: Optional[Mapping[str, Any]], version: Optional[Version], key: DocumentKey
+) -> None:
+    """Compare fields with a stored version; both sides in the compact form of the context."""
+    if expect is None:
+        return
+    if wrong := sorted(name for name in expect if name.startswith(("@", "c_"))):
+        raise WriteRejected("expect takes fields of the document only, not " + ", ".join(wrong))
+    if version is None:
+        raise PreconditionFailed("there is no version to compare with")
+    given = {name: value for name, value in expect.items() if value is not None}
+    wanted = get_processor().compact(
+        {"@context": key.context, "@id": key.id, **given},
+        key.context,
+        options={"graph": False, "compactArrays": True},
+    )
+    if unknown := sorted(name for name in given if name not in wanted):
+        raise WriteRejected("expect: not in the context: " + ", ".join(unknown))
+    stored = version.content.document
+    if differing := sorted(name for name in expect if stored.get(name) != wanted.get(name)):
+        raise PreconditionFailed("changed in the meantime: " + ", ".join(differing))
 
 
 def document_key(

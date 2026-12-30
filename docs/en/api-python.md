@@ -33,6 +33,9 @@ instance or work on the core.
 
 .. automodule:: ifdd.be.core.contexts
    :members:
+
+.. automodule:: ifdd.be.core.telemetry
+   :members:
 ```
 
 ## Documents, time and storage
@@ -79,6 +82,9 @@ instance or work on the core.
    :members:
 
 .. automodule:: ifdd.be.core.routers.scopes
+   :members:
+
+.. automodule:: ifdd.be.core.routers.names
    :members:
 
 .. automodule:: ifdd.be.core.routers.graph_data

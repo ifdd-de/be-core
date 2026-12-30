@@ -39,6 +39,16 @@ class NodeInp(BaseModel):
             "(configuration IFDD_ASPECTS)."
         )
     )
+    expect: Optional[dict] = Field(
+        None,
+        description=(
+            "Optional condition: fields of the document with the values they must have "
+            "now, `null` for a field that must be absent. If one differs, the answer is "
+            "412 and nothing is written. The comparison and the write are one step, so "
+            "no change of somebody else can be overwritten unseen."
+        ),
+        examples=[{"objName": "Breaker Q1"}],
+    )
 
 
 class Type(BaseModel):
@@ -65,6 +75,23 @@ class Ids(BaseModel):
     """A list of ``@id`` values that restricts a list or lookup."""
 
     ids: list[str] = Field(description="Full `@id` URLs of documents.")
+
+
+class NameRequest(BaseModel):
+    """The objects whose names are asked for (``/names``)."""
+
+    ids: list[str] = Field(
+        min_length=1, max_length=500, description="Full `@id` URLs of documents, at most 500."
+    )
+
+
+class Name(BaseModel):
+    """The name of one object (``/names``)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(alias="@id")
+    objName: str
 
 
 class GraphRequest(BaseModel):

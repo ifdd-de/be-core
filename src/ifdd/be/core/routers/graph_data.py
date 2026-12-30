@@ -62,7 +62,7 @@ async def graph_data(
     req_body: schemas.GraphRequest,
     at: datetime = Depends(valid_at),
     token_data: dict = Depends(nodes_read_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Follow the relations of the given documents and return them as a graph.
 

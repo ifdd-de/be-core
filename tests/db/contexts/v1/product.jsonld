@@ -7,6 +7,8 @@
     "objType": "product:objType",
     "objScope": "product:objScope",
     "description": "product:description",
+    "vendor": "product:vendor",
+    "hasPart": {"@id": "product:hasPart", "@type": "@id"},
     "containedIn": {
       "@id": "product:containedIn",
       "@type": "@id"

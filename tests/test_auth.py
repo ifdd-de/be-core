@@ -29,11 +29,11 @@ class _FakeJWKClient:
         return _SigningKey()
 
 
-def token(roles=(), typ="Bearer", iss=ISSUER, aud=AUDIENCE, key=KEY):
+def token(roles=(), typ="Bearer", iss=ISSUER, aud=AUDIENCE, key=KEY, **more):
     now = int(time.time())
     claims = {"iss": iss, "aud": aud, "sub": "user-1", "iat": now, "exp": now + 300,
               "preferred_username": "tester",
-              "resource_access": {AUDIENCE: {"roles": list(roles)}}}
+              "resource_access": {AUDIENCE: {"roles": list(roles)}}, **more}
     if typ is not None:
         claims["typ"] = typ
     return jwt.encode(claims, key, algorithm="RS256")
@@ -268,3 +268,80 @@ def test_require_roles_for_routers_of_an_instance(monkeypatch):
         full = client.get("/extra", headers=bearer(token(["ifdd_nodes_ro", "ifdd_nodes_rw"])))
         assert full.status_code == 200 and full.json() == {"user": "tester"}
     reset_settings()
+
+
+# --- erasing has a role of its own ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [[], ["ifdd_nodes_ro"], ["ifdd_nodes_ro", "ifdd_nodes_rw"]],
+    ids=["no role", "reader", "writer"],
+)
+def test_nobody_who_may_write_today_can_erase(secured, roles):
+    answer = secured.delete("/products/p1/versions", headers=bearer(token(roles)))
+    assert answer.status_code == 403
+    assert "ifdd_nodes_erase" in answer.json()["detail"]
+
+
+def test_erasing_needs_a_token(secured):
+    assert secured.delete("/products/p1/versions").status_code == 401
+
+
+def test_the_erase_role_opens_the_endpoint(secured):
+    answer = secured.delete("/products/p1/versions", headers=bearer(token(["ifdd_nodes_erase"])))
+    assert answer.status_code == 418, answer.text          # got past authentication
+
+
+def test_the_erase_role_alone_cannot_write(secured):
+    answer = secured.delete("/products/p1", headers=bearer(token(["ifdd_nodes_erase"])))
+    assert answer.status_code == 403
+
+
+# --- names for other backends ---------------------------------------------------
+
+NAMES = {"ids": ["https://rest.test/products/p1"]}
+
+
+@pytest.mark.parametrize(
+    "roles",
+    [[], ["ifdd_public"], ["ifdd_nodes_ro", "ifdd_nodes_rw"]],
+    ids=["no role", "signed in", "reader and writer"],
+)
+def test_names_need_their_own_role(secured, roles):
+    answer = secured.post("/names", json=NAMES, headers=bearer(token(roles)))
+    assert answer.status_code == 403
+    assert "ifdd_names_ro" in answer.json()["detail"]
+
+
+def test_names_need_a_token(secured):
+    assert secured.post("/names", json=NAMES).status_code == 401
+
+
+def test_the_names_role_opens_the_endpoint(secured):
+    answer = secured.post("/names", json=NAMES, headers=bearer(token(["ifdd_names_ro"])))
+    assert answer.status_code == 418, answer.text          # got past authentication
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/products"),
+        ("POST", "/products"),
+        ("GET", "/products/p1"),
+        ("PUT", "/products/p1"),
+        ("PATCH", "/products/p1"),
+        ("DELETE", "/products/p1"),
+        ("DELETE", "/products/p1/versions"),
+        ("GET", "/nodes/"),
+        ("GET", "/types"),
+        ("GET", "/scopes"),
+        ("POST", "/graph_data"),
+        ("GET", "/prot_version"),
+    ],
+)
+def test_the_names_role_opens_nothing_else(secured, method, path):
+    """The UI of another backend gets this role alone: names, never documents."""
+    body = {**NODE, **NAMES} if method in ("POST", "PUT", "PATCH") else None
+    answer = secured.request(method, path, json=body, headers=bearer(token(["ifdd_names_ro"])))
+    assert answer.status_code == 403

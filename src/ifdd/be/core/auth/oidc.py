@@ -19,6 +19,7 @@ from starlette.requests import Request
 
 from ..config import get_settings
 from ..logging import setup_logger
+from ..telemetry import record_address, record_caller
 
 logger = setup_logger(__name__)
 
@@ -64,6 +65,7 @@ class _LazyOAuth2Scheme:
 
     async def __call__(self, request: Request) -> Optional[str]:
         """The bearer token of the request (see :func:`get_oauth2_scheme`)."""
+        record_address(request)
         return await get_oauth2_scheme()(request)
 
 
@@ -119,9 +121,29 @@ def _warn_once_without_issuer(settings) -> None:
         _issuer_warning_logged = True
 
 
-@ttl_cache
 async def valid_access_token(access_token: Annotated[str, Depends(oauth_2_scheme)]):
     """Validate an access token and return its claims.
+
+    The caller is recorded here and not in :func:`_checked_claims`, whose
+    answer comes from the cache from the second request on.
+
+    Args:
+        access_token: The bearer token of the request.
+
+    Returns:
+        The decoded claims.
+
+    Raises:
+        HTTPException: 401 with the reason for any failed check.
+    """
+    claims = await _checked_claims(access_token)
+    record_caller(claims)
+    return claims
+
+
+@ttl_cache
+async def _checked_claims(access_token: str):
+    """The claims of an access token that passes every check.
 
     Checks the signature against the realm's JWKS, the expiry, the audience
     ``IFDD_OIDC_JWKS_AUDIENCE``, the issuer ``IFDD_OIDC_ISSUER`` (if set)
@@ -234,6 +256,8 @@ def optional_auth(required_roles: Optional[RoleSpec] = None):
                             settings.IFDD_ROLE_PUBLIC,
                             settings.IFDD_ROLE_NODES_READ,
                             settings.IFDD_ROLE_NODES_WRITE,
+                            settings.IFDD_ROLE_NODES_ERASE,
+                            settings.IFDD_ROLE_NAMES_READ,
                             # a context pattern: every domain context below the root
                             settings.IFDD_CONTEXT_ROOT,
                         ]
@@ -266,6 +290,16 @@ def nodes_read_auth():
 def nodes_write_auth():
     """Auth dependency requiring the configured node write role."""
     return optional_auth(lambda settings: [settings.IFDD_ROLE_NODES_WRITE])
+
+
+def nodes_erase_auth():
+    """Auth dependency requiring the configured erase role; the write role is not enough."""
+    return optional_auth(lambda settings: [settings.IFDD_ROLE_NODES_ERASE])
+
+
+def names_read_auth():
+    """Auth dependency requiring the configured names role; it opens no document."""
+    return optional_auth(lambda settings: [settings.IFDD_ROLE_NAMES_READ])
 
 
 def public_auth():

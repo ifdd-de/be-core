@@ -34,7 +34,13 @@ def test_whoami_without_auth_shows_the_dev_user(client):
     assert response.json() == {
         "preferred_username": "dev-user",
         "client_roles": sorted(
-            [s.IFDD_ROLE_PUBLIC, s.IFDD_ROLE_NODES_READ, s.IFDD_ROLE_NODES_WRITE]
+            [
+                s.IFDD_ROLE_PUBLIC,
+                s.IFDD_ROLE_NODES_READ,
+                s.IFDD_ROLE_NODES_WRITE,
+                s.IFDD_ROLE_NODES_ERASE,
+                s.IFDD_ROLE_NAMES_READ,
+            ]
         ),
         "context_patterns": [s.IFDD_CONTEXT_ROOT],
     }

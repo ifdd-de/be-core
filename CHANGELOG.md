@@ -4,6 +4,33 @@ The version scheme follows the other IFDD repositories: `YY.MM.XY`, X is the
 variant (0 development/demo, 1 first production variant, …), Y the attempt;
 releases before 26.11.11 followed `YY.MM.N`.
 
+## [Unreleased]
+
+- New setting `IFDD_BE_OTEL_ENABLED` (default `false`): every request is
+  reported to an OpenTelemetry collector with person, client, address and
+  result, without contents. `FASTAPI_OTEL_AUTO_CONFIGURE` has no effect any
+  more; its records named nobody, could be avoided by a client and held
+  search words and texts of errors.
+- New `POST /names`: `@id` and `objName` of up to 500 objects by their `@id`,
+  for the UI of another backend that refers to them. Needs the new role
+  `IFDD_ROLE_NAMES_READ` (default `ifdd_names_ro`), which no existing user
+  has and which opens no other endpoint.
+- `If-None-Match: *` on a PUT: creates a document and answers 412 instead of
+  replacing one that exists.
+- New condition `expect` in the body of PUT and PATCH: 412 instead of
+  overwriting a change made in the meantime.
+- New `DELETE /{segment}/{id}/versions`: removes a document with its history,
+  for data that must not be kept. Needs the new role `IFDD_ROLE_NODES_ERASE`
+  (default `ifdd_nodes_erase`), which no existing user has; `DELETE
+  /{segment}/{id}` is unchanged.
+- New list parameter `filter=<field>=<value>` for any field of the document.
+- Writes are committed before the answer is sent (`Depends(get_db,
+  scope="function")`). Before, FastAPI ran the commit after the response: a
+  read right after a write could return the state before it (seen with two
+  workers in about 1 of 60 cases), and a failed commit was reported as a
+  success. An error of the commit, such as two concurrent writes, now reaches
+  the client as 409 or 5xx.
+
 ## [26.12.12] - 2026-12-13
 
 - Version aligned across all ifdd-de repositories (26.12.12).

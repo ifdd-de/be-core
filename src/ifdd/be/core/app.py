@@ -29,11 +29,13 @@ from .openapi import build_openapi
 from .routers import (
     build_aspect_router,
     graph_data_router,
+    names_router,
     nodes_router,
     scopes_router,
     types_router,
     versions_router,
 )
+from .telemetry import telemetry_config
 from .version import __version__
 
 
@@ -84,6 +86,7 @@ def create_app(
         docs_url=None,
         redoc_url=None,
         swagger_ui_oauth2_redirect_url=None,
+        telemetry=telemetry_config(settings.IFDD_BE_OTEL_ENABLED),
     )
 
     app.add_middleware(
@@ -114,6 +117,7 @@ def create_app(
     app.include_router(types_router)
     app.include_router(scopes_router)
     app.include_router(graph_data_router)
+    app.include_router(names_router)
     app.include_router(build_aspect_router(settings.IFDD_ASPECTS))
     for router in extra_routers or ():
         app.include_router(router)

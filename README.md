@@ -68,6 +68,13 @@ while it is cached is still accepted until its entry ends, at most
 `IFDD_TOKEN_CACHE_TTL` seconds. This is accepted; a smaller value shortens the
 window at the cost of more signature checks.
 
+Telemetry (see [Who asked for what](#who-asked-for-what-opentelemetry)):
+
+| Setting | Purpose |
+|---|---|
+| `IFDD_BE_OTEL_ENABLED` | report every request to an OpenTelemetry collector, default `false` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | base URL of the collector (OTLP over HTTP), e.g. `http://otel-collector:4318`; read from the environment only, not from a `.env` file |
+
 ## API documentation
 
 The backend serves its documentation itself:
@@ -234,6 +241,27 @@ the client may write every one of them (403 otherwise, nothing is ended in
 part). `DELETE …?context=<context URL>` ends that one context only, e.g. a
 domain source withdrawing its values.
 
+**Conditions.** `expect` in the body of a PUT or PATCH names fields with the
+values they must have in the stored version (`null`: absent). If one differs,
+the answer is 412 with its name and nothing is written:
+
+```json
+{"aspect": "product", "expect": {"vendor": "ACME"},
+ "json": {"@context": "…/product.jsonld", "@id": "…/products/7f5d", "vendor": "Volt AG"}}
+```
+
+The comparison runs under the lock of the write, so of several clients that
+start from the same value exactly one succeeds. Only the fields named count:
+two people may change different fields of one document. `If-None-Match: *` on a
+PUT writes only a document that has no version in this context.
+
+**Erasing.** `DELETE /{segment}/{id}/versions` removes every version of a
+document in every context, history included, for data that must not be kept.
+It needs the role `IFDD_ROLE_NODES_ERASE` (default `ifdd_nodes_erase`; the
+write role is not enough) and a pattern for every domain context the document
+has or had. References in other documents, backups and logs are outside of it.
+PostgreSQL frees the space with its next (auto)vacuum.
+
 Every write checks that the path of the `@id` is the request path (the host
 is not compared) and that `aspect` belongs to the first path segment
 (`IFDD_ASPECTS`); otherwise 422. The context must qualify (see
@@ -262,6 +290,15 @@ domain contexts and answers 403 only if none of its contexts is visible.
 `/graph_data` follows base and aspect contexts only and labels nodes with
 their `objName`.
 
+**Names for other backends.** `POST /names` with `{"ids": [...]}` (at most
+500) answers `[{"@id": …, "objName": …}]` from the base and aspect contexts,
+nothing else. It needs the role `IFDD_ROLE_NAMES_READ` (default
+`ifdd_names_ro`), which opens no other endpoint. Backends may refer to each
+other's objects; with a client of its own whose tokens carry this role only,
+the UI of one backend can show how the objects of the other are called and
+could still not read them. Ids without an answer are unknown or have no name.
+The origin of that UI belongs into `IFDD_CORS_ORIGINS`.
+
 The single document `GET /{segment}/{id}` merges all visible contexts. The
 prefix of each context is its name, and `@context` maps the names to their
 namespaces, so every JSON-LD processor expands the answer again:
@@ -275,6 +312,11 @@ namespaces, so every JSON-LD processor expands the answer again:
   "breaker.grid.example.ifdd.de:serialNumber": "SN-1"
 }
 ```
+
+Lists take `filter=<field>=<value>`, repeatable, all must match: documents whose
+field holds the value alone or in a list, e.g.
+`/products?filter=containedIn=https://rest/locations/7f5d&filter=vendor=ACME`.
+The GIN index on the document serves every field.
 
 Lists sort by `sort` (default `c_cacheUpdated`, order `ASC`). Allowed keys
 are the six `c_*` terms and `objName`, `objType`, `objScope`; each has an
@@ -352,6 +394,44 @@ domain context.
 
 The table keeps the name of a domain context in the column `domain` (NULL
 for base and aspects); reads filter on it.
+
+## Who asked for what (OpenTelemetry)
+
+The history of a document says when it changed, not who changed it. With
+`IFDD_BE_OTEL_ENABLED=true` the backend reports every request to a collector,
+which passes it on to the system that keeps and evaluates it. Nothing about
+the caller is stored in the database.
+
+One request is one span with
+
+| Attribute | Content |
+|---|---|
+| `user.id` | the person: claim `sub` of the checked token, for a service account its own id |
+| `ifdd.client` | the client the token was issued to: claim `azp` |
+| `client.address` | where the request came from; behind a proxy only if uvicorn trusts it (`FORWARDED_ALLOW_IPS`) |
+| `http.request.method`, `url.path`, `http.route`, `http.response.status_code` | what was asked, and the answer |
+| `error.type` | the kind of an unexpected error, without its text |
+
+- Refused requests are included. With a valid token (403) they name the
+  person, without one (401) only the address.
+- Never sent: the token, bodies, the query of the URL (`url.query` is
+  `REDACTED`), the text of errors, names or e-mail addresses.
+- A client cannot keep a request out of the records: every request is
+  recorded, and the header `traceparent` is not read. To continue the traces
+  of a proxy that sets this header itself, set
+  `OTEL_PROPAGATORS=tracecontext`. Leave out what you do not need (for
+  example health checks) in the collector.
+- A request that is not valid HTTP is refused by uvicorn before it reaches
+  the application; only the log of the proxy shows it.
+- The records are sent in the background. A collector that is away delays no
+  request, but its records are lost once the buffer is full. The limits are
+  the standard variables `OTEL_BSP_*`. Stopping the backend then takes some
+  seconds longer.
+- `IFDD_BE_OTEL_ENABLED` is the only switch; `FASTAPI_OTEL_AUTO_CONFIGURE`
+  has no effect. All other standard variables work, for example
+  `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_HEADERS` (a secret).
+- The records are personal data. They need a purpose, a time after which they
+  are deleted, and few people who may read them.
 
 ## Maintenance commands
 

@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Literal, Optional, Sequence, get_args
 
 from sqlalchemy import TIMESTAMP, ColumnElement, Text, and_, cast, func, literal, or_, select
+from sqlalchemy import delete as sql_delete
 from sqlalchemy.dialects.postgresql import Range
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -70,6 +71,24 @@ def readable_by(access: Access) -> ColumnElement[bool]:
     return or_(*conditions)
 
 
+def has_value(field: str, value: str) -> ColumnElement[bool]:
+    """The field holds the value, alone or in a list; served by the GIN index on json.
+
+    A query parameter is text. ``5`` and ``true`` therefore also match the
+    number and the truth value.
+    """
+    forms: list[Any] = [value]
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, (bool, int, float)):
+        forms.append(parsed)
+    return or_(
+        *(Node.json.contains({field: shape}) for form in forms for shape in (form, [form]))
+    )
+
+
 async def list_nodes(
     session: AsyncSession,
     at: datetime,
@@ -81,6 +100,7 @@ async def list_nodes(
     type_id: Optional[str] = None,
     scope_id: Optional[str] = None,
     search: Optional[str] = None,
+    fields: Sequence[tuple[str, str]] = (),
     sort: SortKey = DEFAULT_SORT,
     order: str = "ASC",
     start: int = 0,
@@ -105,6 +125,7 @@ async def list_nodes(
         filters.append(Node.json.contains({"objType": type_id}))
     if scope_id:
         filters.append(Node.json.contains({"objScope": scope_id}))
+    filters += [has_value(field, value) for field, value in fields]
     if search:
         filters.append(cast(Node.json, Text).contains(search, autoescape=True))
 
@@ -163,6 +184,21 @@ async def generic_documents_with_id(
         .order_by(Node.context)
     )
     return list((await session.scalars(query)).all())
+
+
+async def names_of(session: AsyncSession, at: datetime, ids: Sequence[str]) -> dict[str, str]:
+    """``@id`` to ``objName`` from the base and aspect contexts; ids without a name are left out.
+
+    Reads the name only, not the documents. If the contexts of an object
+    disagree, the first one by its URL counts, so the answer is stable.
+    """
+    name = document_field("objName")
+    query = (
+        select(Node.id, name)
+        .where(visible_at(at), Node.id.in_(ids), Node.domain.is_(None), name.is_not(None))
+        .order_by(Node.id, Node.context.desc())
+    )
+    return {node_id: text for node_id, text in (await session.execute(query)).all() if text}
 
 
 async def distinct_field_values(
@@ -229,6 +265,32 @@ async def current_keys_at_path(session: AsyncSession, path: str, aspect: str) ->
     query = (
         select(Node.id, Node.id_path, Node.context, Node.aspect, Node.domain)
         .where(Node.is_current, Node.id_path == path, Node.aspect == aspect)
+        .distinct()
+        .order_by(Node.context)
+    )
+    return [DocumentKey(*row) for row in (await session.execute(query)).all()]
+
+
+async def erase_versions(session: AsyncSession, path: str, aspect: str) -> int:
+    """Delete every version stored under a URL path, retired ones included.
+
+    The path has no index over retired rows; an erasure is rare enough to read
+    the table for it.
+    """
+    rows = await session.scalars(
+        sql_delete(Node)
+        .where(Node.id_path == path, Node.aspect == aspect)
+        .returning(Node.row_id)
+        .execution_options(synchronize_session=False)
+    )
+    return len(rows.all())
+
+
+async def stored_keys_at_path(session: AsyncSession, path: str, aspect: str) -> list[DocumentKey]:
+    """Like :func:`current_keys_at_path`, with contexts that only history knows."""
+    query = (
+        select(Node.id, Node.id_path, Node.context, Node.aspect, Node.domain)
+        .where(Node.id_path == path, Node.aspect == aspect)
         .distinct()
         .order_by(Node.context)
     )

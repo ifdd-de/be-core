@@ -8,10 +8,11 @@ the descriptions are new.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Optional
 
-from fastapi import Path, Query
+from fastapi import HTTPException, Path, Query
 
 from ..helper import ensure_timezone_utc, utc_now
 from ..repository import DEFAULT_SORT
@@ -116,6 +117,28 @@ def query_param() -> Any:
         None,
         description="Only documents whose stored JSON contains this text (case-sensitive).",
     )
+
+
+def field_filters(
+    filter: list[str] = Query(
+        [],
+        description=(
+            "`<field>=<value>`: only documents whose field holds this value, alone or in a "
+            "list; for a reference the value is an `@id`. May be repeated, all must match."
+        ),
+        examples=[["containedIn=https://rest/locations/3f2b6c1e", "vendor=ACME"]],
+    ),
+) -> list[tuple[str, str]]:
+    """The parameters ``filter`` as pairs; 422 for one that is no ``<field>=<value>``."""
+    pairs = []
+    for item in filter:
+        field, separator, value = item.partition("=")
+        if not separator or not re.fullmatch(r"[A-Za-z_][\w.-]*", field):
+            raise HTTPException(422, detail=f"filter must be <field>=<value>: {item!r}")
+        if field.startswith("c_"):
+            raise HTTPException(422, detail=f"filter: {field} is no field of the document")
+        pairs.append((field, value))
+    return pairs
 
 
 def aspect_id_param() -> Any:

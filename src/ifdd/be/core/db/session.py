@@ -126,6 +126,11 @@ def jsonld_http_error(err: JsonLdError) -> HTTPException:
 async def get_db() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency: one session per request, committed at its end.
 
+    Declare it as ``Depends(get_db, scope="function")``: FastAPI then runs the
+    code after ``yield`` before it sends the answer. With the default scope the
+    answer leaves first, so a client could read the state before its own write,
+    and a failed commit would be reported as a success.
+
     Errors that reach this point are turned into HTTP answers: a violated
     exclusion constraint (two concurrent writes) into 409, a value the
     database refuses into 400, a JSON-LD error into 502 or 422
