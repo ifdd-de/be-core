@@ -4,8 +4,9 @@ The version scheme follows the other IFDD repositories: `YY.MM.XY`, X is the
 variant (0 development/demo, 1 first production variant, …), Y the attempt;
 releases before 26.11.11 followed `YY.MM.N`.
 
-## [Unreleased]
+## [26.12.13] - 2026-12-31
 
+- Version aligned across all ifdd-de repositories (26.12.13).
 - New setting `IFDD_BE_OTEL_ENABLED` (default `false`): every request is
   reported to an OpenTelemetry collector with person, client, address and
   result, without contents. `FASTAPI_OTEL_AUTO_CONFIGURE` has no effect any
