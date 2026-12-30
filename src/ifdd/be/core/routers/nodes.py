@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from .. import presentation, repository, schemas, writes
-from ..auth.oidc import nodes_read_auth, nodes_write_auth
+from ..auth.oidc import nodes_erase_auth, nodes_read_auth, nodes_write_auth
 from ..config import get_settings
 from ..contexts import Access, ContextError, ContextForbidden, name_of
 from ..db import get_db
@@ -65,6 +65,10 @@ async def _write(call) -> JSONResponse:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err)
         ) from err
+    except writes.PreconditionFailed as err:
+        raise HTTPException(
+            status_code=status.HTTP_412_PRECONDITION_FAILED, detail=str(err)
+        ) from err
     except IntegrityError as err:
         logger.warning(f"Write conflict: {err.orig}")
         raise HTTPException(
@@ -100,7 +104,7 @@ async def list_all_nodes(
     end: int = end_param(),
     at: datetime = Depends(valid_at),
     token_data: dict = Depends(nodes_read_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """List the documents of all aspects and contexts the client may read.
 
@@ -151,7 +155,7 @@ async def get_document(
     ),
     at: datetime = Depends(valid_at),
     token_data: dict = Depends(nodes_read_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Read the document at this path, merged from every context the client may read.
 
@@ -205,7 +209,7 @@ _WRITE_RESPONSES = {
         "description": "Updated, or unchanged (the existing versions are confirmed).",
         "content": write_answer("Node updated successfully"),
     },
-    **error_responses(401, 403, 406, 409, 422, 502),
+    **error_responses(401, 403, 406, 409, 412, 422, 502),
 }
 
 
@@ -225,8 +229,11 @@ async def put_document(
     node_inp: schemas.NodeInp = Body(openapi_examples=PUT_EXAMPLES),
     node_aspect: str = segment(),
     node_id: str = document_id(),
+    if_none_match: Optional[str] = Header(
+        None, description="`*`: write only if the document has no version in this context yet."
+    ),
     token_data: dict = Depends(nodes_write_auth()),  # writes need the write role
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Write a whole document in one context for the valid time it names.
 
@@ -241,11 +248,16 @@ async def put_document(
     nothing new is stored: the answer is `No changes detected`, and the
     existing versions are confirmed (`c_cacheUpdated` moves to now).
 
+    With `expect` in the body the write happens only if the stored version
+    still has these values, with `If-None-Match: *` only if there is none
+    (412 otherwise).
+
     Needs the node write role, and a matching context pattern for a domain
     context (403 otherwise).
     \f
     Args:
         request: The request; its path must equal the path of ``@id``.
+        if_none_match: ``*`` for a document that must be new.
         node_inp: The body.
         node_aspect: Path segment (only documented).
         node_id: Last path segment (only documented).
@@ -258,9 +270,19 @@ async def put_document(
     missing = _require_id_and_context(node_inp)
     if missing:
         return missing
+    if if_none_match not in (None, "*"):
+        raise HTTPException(status_code=422, detail="If-None-Match: only * is supported")
     access = Access.from_token(token_data)
     return await _write(
-        writes.put(session, node_inp.json_data, node_inp.aspect, _path(request), access)
+        writes.put(
+            session,
+            node_inp.json_data,
+            node_inp.aspect,
+            _path(request),
+            access,
+            expect=node_inp.expect,
+            only_new=if_none_match == "*",
+        )
     )
 
 
@@ -278,14 +300,14 @@ async def patch_document(
     node_aspect: str = segment(),
     node_id: str = document_id(),
     token_data: dict = Depends(nodes_write_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """Change some top-level fields of the version valid at the start of the named valid time.
 
     The fields sent replace those of the version valid at
     `c_validNotBefore` (default: now); the result is written like a PUT for
     the named valid time. 404 if there is no version at that instant. Same
-    roles and checks as PUT.
+    roles, checks and condition `expect` as PUT.
     \f
     Args:
         request: The request; its path must equal the path of ``@id``.
@@ -303,7 +325,14 @@ async def patch_document(
         return missing
     access = Access.from_token(token_data)
     return await _write(
-        writes.patch(session, node_inp.json_data, node_inp.aspect, _path(request), access)
+        writes.patch(
+            session,
+            node_inp.json_data,
+            node_inp.aspect,
+            _path(request),
+            access,
+            expect=node_inp.expect,
+        )
     )
 
 
@@ -333,7 +362,7 @@ async def delete_document(
         ),
     ),
     token_data: dict = Depends(nodes_write_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """End the document for a period of valid time (default: from now on).
 
@@ -361,3 +390,54 @@ async def delete_document(
         raise HTTPException(status_code=404, detail="Unknown aspect")
     access = Access.from_token(token_data)
     return await _write(writes.delete(session, body, aspect, _path(request), access, context))
+
+
+@router.delete(
+    "/{node_aspect}/{node_id}/versions",
+    summary="Erase a document with its history",
+    responses={
+        200: {"content": {"application/json": {"example": {"message": "Erased", "versions": 7}}}},
+        **error_responses(401, 403, 404),
+    },
+)
+async def erase_document(
+    request: Request,
+    node_aspect: str = segment(),
+    node_id: str = document_id(),
+    token_data: dict = Depends(nodes_erase_auth()),
+    session: AsyncSession = Depends(get_db, scope="function"),
+):
+    """Remove every version of the document from the database; this cannot be undone.
+
+    For data that must not be kept, such as personal data after its retention
+    period: `DELETE /{segment}/{id}` only ends the validity and keeps the
+    history. Here all contexts and all earlier versions go. Documents that
+    refer to this one keep the reference; remove it there first.
+
+    Needs the erase role (the write role is not enough) and a matching pattern
+    for every domain context the document has or had (403 otherwise; nothing
+    is erased in part). Backups and logs are outside of this.
+    \f
+    Args:
+        request: The request; its path without ``/versions`` selects the document.
+        node_aspect: Path segment; must be a configured aspect (404 otherwise).
+        node_id: Last path segment of the ``@id`` (only documented).
+        token_data: Claims of the access token.
+        session: Database session.
+
+    Returns:
+        200 with the number of versions, or 404.
+    """
+    aspect = get_settings().IFDD_ASPECTS.get(node_aspect)
+    if aspect is None:
+        raise HTTPException(status_code=404, detail="Unknown aspect")
+    path = _path(request).removesuffix("/versions")
+    try:
+        erased = await writes.erase(session, aspect, path, Access.from_token(token_data))
+    except ContextForbidden as err:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(err)) from err
+    if not erased:
+        raise HTTPException(status_code=404, detail="Node not found")
+    # Who and what, never the content: the log must not become the next copy.
+    logger.info(f"Erased {erased} versions of {path} by {token_data.get('sub', 'unknown')}")
+    return {"message": "Erased", "versions": erased}

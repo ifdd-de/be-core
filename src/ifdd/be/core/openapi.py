@@ -67,6 +67,10 @@ TAGS: list[dict[str, str]] = [
         "description": "The values of `objScope` in use, for filters in a client.",
     },
     {
+        "name": "names",
+        "description": "Names of objects by their `@id`, for references from other backends.",
+    },
+    {
         "name": "graph",
         "description": (
             "Relations between documents as nodes and edges for a graph view "
@@ -142,6 +146,8 @@ is refused with 422.
 | `{settings.IFDD_ROLE_PUBLIC}` | `/prot_version` (signed in, no data) |
 | `{settings.IFDD_ROLE_NODES_READ}` | every read endpoint |
 | `{settings.IFDD_ROLE_NODES_WRITE}` | PUT, PATCH, DELETE |
+| `{settings.IFDD_ROLE_NODES_ERASE}` | DELETE of all versions (`…/versions`) |
+| `{settings.IFDD_ROLE_NAMES_READ}` | POST `/names`: names by `@id`, no documents |
 
 Base and aspect contexts need only these node roles. A **domain context**
 also needs a **context pattern**: a client role with a dot, e.g.
@@ -219,6 +225,11 @@ ERRORS: dict[int, dict[str, Any]] = {
     409: _error(
         "Another write of the same document came in at the same moment. Send it again.",
         "Concurrent write, retry",
+    ),
+    412: _error(
+        "The stored document is not what the request expects (`expect`), or it exists "
+        "already (`If-None-Match: *`). Nothing was written.",
+        "changed in the meantime: objName",
     ),
     422: _error(
         "The request cannot be applied: an unknown or foreign context, an `@id` that does "

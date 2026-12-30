@@ -53,6 +53,10 @@ class CoreSettings(BaseSettings):
     LOG_TO_FILE: bool = False
     LOG_FILE_PATH: str = "logs/ifdd_backend.log"
 
+    # Report every request with person and client to an OpenTelemetry collector
+    # (see telemetry.py); its address: OTEL_EXPORTER_OTLP_ENDPOINT
+    IFDD_BE_OTEL_ENABLED: bool = False
+
     # Cache
     MEMCACHED_HOST: str = "memcached"
     MEMCACHED_PORT: int = 11211
@@ -76,6 +80,11 @@ class CoreSettings(BaseSettings):
     IFDD_ROLE_PUBLIC: str = "ifdd_public"          # signed in, no further rights
     IFDD_ROLE_NODES_READ: str = "ifdd_nodes_ro"
     IFDD_ROLE_NODES_WRITE: str = "ifdd_nodes_rw"
+    # Remove every version of a document, history included (personal data)
+    IFDD_ROLE_NODES_ERASE: str = "ifdd_nodes_erase"
+    # Read the names of objects by @id (/names), nothing else: for the UI of
+    # another backend that refers to them
+    IFDD_ROLE_NAMES_READ: str = "ifdd_names_ro"
     # Context pattern of the development user (IFDD_BE_AUTH_ENABLED=false):
     # it may use every domain context below this name (see contexts.py).
     IFDD_CONTEXT_ROOT: str = "ifdd.de"

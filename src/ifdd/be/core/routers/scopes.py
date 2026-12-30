@@ -54,7 +54,7 @@ async def main_get_scopes(
     order: str = order_param(),
     at: datetime = Depends(valid_at),
     token_data: dict = Depends(nodes_read_auth()),
-    session: AsyncSession = Depends(get_db),
+    session: AsyncSession = Depends(get_db, scope="function"),
 ):
     """List every distinct `objScope` of the documents the client may read.
 

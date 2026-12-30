@@ -27,6 +27,7 @@ from ..openapi import LIST_EXAMPLE, error_responses
 from .params import (
     context_param,
     end_param,
+    field_filters,
     order_param,
     query_param,
     scope_id_param,
@@ -74,9 +75,10 @@ def build_aspect_router(aspects: Optional[Dict[str, str]] = None) -> APIRouter:
         order: str = order_param(),
         sort: repository.SortKey = sort_param(),
         context: Optional[str] = context_param(),
+        fields: list[tuple[str, str]] = Depends(field_filters),
         at: datetime = Depends(valid_at),
         token_data: dict = Depends(nodes_read_auth()),
-        session: AsyncSession = Depends(get_db),
+        session: AsyncSession = Depends(get_db, scope="function"),
     ):
         """List the documents of this aspect, one entry per document, one page at a time.
 
@@ -126,6 +128,7 @@ def build_aspect_router(aspects: Optional[Dict[str, str]] = None) -> APIRouter:
             type_id=type_id,
             scope_id=scope_id,
             search=query,
+            fields=fields,
             sort=sort,
             order=order,
             start=start,
