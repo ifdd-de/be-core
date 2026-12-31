@@ -126,6 +126,12 @@ def test_prot_version_needs_the_public_role(secured):
     assert r.status_code == 403
 
 
+@pytest.mark.parametrize("path", ["/prot_version", "/products", "/products/p1"])
+def test_head_needs_a_token_like_get(secured, path):
+    """FastAPI 0.170 answers HEAD on every GET route (405 before)."""
+    assert secured.head(path).status_code == secured.get(path).status_code == 401
+
+
 NODE = {"json": {"@id": "urn:x", "@context": {}}, "aspect": "products"}
 
 
